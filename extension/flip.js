@@ -23,6 +23,8 @@
         font:500 14px/1.35 system-ui,Arial,sans-serif;direction:rtl;
         opacity:var(--lf-idle,1);transition:opacity .15s;pointer-events:auto}
       .tools:hover,.tools:focus-within,.tools.open{opacity:1}
+      .unfold{pointer-events:auto;position:absolute;top:0;left:50%;transform:translateX(-50%);border-radius:0 0 9px 9px;padding:1px 13px 4px;background:#101923c9;color:#93f4d6;font:18px/1 system-ui;opacity:var(--lf-idle,1)}
+      .unfold:hover,.unfold:focus-visible{opacity:1}
       .tools span{padding:0 8px}
       button{cursor:pointer;border:0;color:inherit;background:#2c3b4a;
         border-radius:8px;font:inherit;padding:7px 11px}
@@ -77,6 +79,7 @@
     const hide=button(tools,'הסתר מצגת',()=>{preview=!preview;show('swapped');});
     const sharpen=button(tools,'חדד תמונה',()=>{
       sharp=!sharp;
+      if(sharp)enableSR();
       show('swapped');
     });
     const intensity=add('input',tools);
@@ -105,6 +108,16 @@
     }
     const accept=button(tools,'אישור והחלפה',confirmSelection,'main');
     const cancel=button(tools,'ביטול',()=>show(previous));
+    const fold=button(tools,'קפל',()=>foldTools(true));
+    const unfold=button(root,'⌄',()=>foldTools(false),'unfold');
+    unfold.title='פתח סרגל · Alt+Shift+K';
+    unfold.setAttribute('aria-label','פתח סרגל');
+    unfold.hidden=true;
+    function foldTools(value){
+      if(mode==='select')return;
+      tools.hidden=value;unfold.hidden=!value;
+      if(value && split){split=false;setComparison();}
+    }
     // Reference from the same document as the video, outside the shadow tree.
     const svg=(name,attrs,parent)=>{
       const el=document.createElementNS('http://www.w3.org/2000/svg',name);
@@ -162,20 +175,64 @@
     const output=restored.getContext('2d',{alpha:false});
     const input=document.createElement('canvas');
     const source=input.getContext('2d',{willReadFrequently:true,alpha:false});
-    const params=new Float32Array(FlipModel.weights);
-    let sharp=false, fallback=(!video.crossOrigin && /^https?:/.test(video.currentSrc) && new URL(video.currentSrc).origin!==location.origin)||!source||!output||!video.requestVideoFrameCallback, pixels=null;
+    let sharp=false, fallback=true, engine=null, failed=false, checked='', cause='';
+    // Probe the same media URL only with ordinary anonymous CORS. Never read an opaque response.
+    async function enableSR(){
+      const url=video.currentSrc;
+      if(!url||!source||failed)return;
+      if(!engine){
+        try{
+          engine=liveSR();
+          const test=document.createElement('canvas');test.width=8;test.height=8;
+          const pattern=test.getContext('2d');pattern.fillStyle='white';pattern.fillRect(0,0,8,4);
+          const result=engine(test);
+          pattern.drawImage(result,0,0,8,8);
+          if(pattern.getImageData(3,1,1,1).data[0]<160||pattern.getImageData(3,6,1,1).data[0]>100)throw Error('orientation');
+        }catch(error){failed=true;cause='WebGL · '+String(error.message).slice(0,130);return;}
+      }
+      if(video.crossOrigin||!/^https?:/.test(url)||new URL(url).origin===location.origin){
+        fallback=false;return;
+      }
+      if(checked===url)return;
+      checked=url;
+      cause='בודק הרשאות וידאו';
+      try {
+        const res=await fetch(url,{method:'HEAD',mode:'cors',credentials:'omit',signal:AbortSignal.timeout(5000)});
+        if(!res.ok)throw Error('CORS');
+        if(!sharp||video.currentSrc!==url||!host.isConnected){checked='';return;}
+        const time=video.currentTime, paused=video.paused,rate=video.playbackRate;
+        function resume(){
+          video.currentTime=time;video.playbackRate=rate;
+          if(!paused)video.play().catch(()=>{});
+        }
+        function loaded(){
+          video.removeEventListener('error',revert);
+          fallback=false;cause='';resume();setSharpness();
+        }
+        function revert(){
+          video.removeEventListener('loadedmetadata',loaded);
+          video.removeAttribute('crossorigin');
+          fallback=true;cause='CORS';setSharpness();
+          video.addEventListener('loadedmetadata',resume,{once:true});
+          video.load();
+        }
+        video.addEventListener('loadedmetadata',loaded,{once:true});
+        video.addEventListener('error',revert,{once:true});
+        video.crossOrigin='anonymous';video.load();
+      }catch {cause='CORS';fallback=true;setSharpness();}
+    }
     function setSharpness(){
       const enabled=mode==='swapped'&&sharp;
       compare.hidden=intensity.hidden=intensityText.hidden=!enabled;
       if(!enabled)split=false;
       setComparison();
       sharpen.setAttribute('aria-pressed',String(sharp));
-      sharpen.textContent=!sharp?'חדד תמונה':fallback?'כיבוי חידוד תצוגה':'כיבוי חידוד AI ×2';
+      sharpen.textContent=!sharp?'חדד תמונה':fallback?'כיבוי חידוד תצוגה':'כיבוי LiveActionSR ×2';
       sharpen.title=!sharp?'חיזוי פרטים ניסיוני. בדקו סימנים מול המקור':fallback?
-        'מודל מקומי לשיפור קצוות ברזולוציית המקור':'הערכה בלבד. לחצו להשוואה למקור';
+        'חידוד תצוגה בלבד · '+cause:'הערכה בלבד. לחצו להשוואה למקור';
       if(!enabled){
         restored.hidden=true;
-        pixels=null;
+
         restored.width=input.width=0;
       }
     }
@@ -194,18 +251,16 @@
         return;
       }
       try {
-        if(input.width!==sw||input.height!==sh||!pixels){
-          input.width=sw;input.height=sh;restored.width=2*sw;restored.height=2*sh;
-          pixels=output.createImageData(2*sw,2*sh);
-        }
+        if(input.width!==sw||input.height!==sh){input.width=sw;input.height=sh;}
         source.drawImage(video,x,y,sw,sh,0,0,sw,sh);
-        const img=source.getImageData(0,0,sw,sh);
-        restoreBoard(img.data,pixels.data,sw,sh,params);
-        output.putImageData(pixels,0,0);
+        if(!engine)engine=liveSR();
+        const up=engine(input);
+        if(restored.width!==2*sw||restored.height!==2*sh){restored.width=2*sw;restored.height=2*sh;}
+        output.drawImage(up,0,0);
         restored.hidden=false;
-      } catch {
-        // Respect cross-origin restrictions. No alternate fetch or capture.
-        fallback=true;setSharpness();predict();
+      }catch(err){
+        fallback=true;failed=true;cause=err.name==='SecurityError'?'CORS':'WebGL';
+        setSharpness();predict();
       }
     }
     player.append(host);
@@ -272,6 +327,7 @@
       player.classList.toggle('lf-swapped',swapped);
       tools.classList.toggle('open',choosing);
       surface.hidden=accept.hidden=cancel.hidden=info.hidden=!choosing;
+      fold.hidden=choosing;
       main.hidden=choosing;
       edit.hidden=choosing||!region;
       sharpen.hidden=!swapped||!output||!video.requestVideoFrameCallback;
@@ -290,6 +346,7 @@
       if(swapped&&(preview||sharp))frame=video.requestVideoFrameCallback(nextFrame);
     }
     function select(){
+      foldTools(false);
       previous=mode;
       draft=null;
       accept.disabled=true;
@@ -353,6 +410,7 @@
       if(e.repeat||e.target.isContentEditable||e.target.closest?.('input,textarea,select'))return;
       let action;
       if(e.altKey&&e.shiftKey&&e.code==='KeyL'&&!e.ctrlKey&&!e.metaKey)action=activate;
+      else if(e.altKey&&e.shiftKey&&e.code==='KeyK'&&!e.ctrlKey&&!e.metaKey)action=()=>foldTools(!tools.hidden);
       else if(mode==='select'&&e.key==='Escape')action=()=>show(previous);
       else if(mode==='select'&&e.key==='Enter'&&!root.activeElement)action=confirmSelection;
       if(action){e.preventDefault();e.stopPropagation();action();}

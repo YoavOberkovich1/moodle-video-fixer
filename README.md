@@ -36,6 +36,17 @@
 
 גם בפלט 720p, מידע שנמחק בהקלטה עלול להישאר בלתי קריא. פיקסלים חזויים הם הערכה. בדקו סימנים מתמטיים מול המקור כשיש ספק.
 
+### הפעלת רשת LiveActionSR על הקלטה ב־Moodle
+
+1. הפעילו את הסרטון. ודאו שהחלונית מסומנת נכון ובחרו **שפר איכות**.
+2. לחצו על **הפעל מודל מלא**. Chrome יציג בקשת שיתוף בשם אתר Moodle. אשרו רק את הכרטיסייה הנוכחית של ההקלטה.
+3. חכו לשם המודל בפאנל. **LiveActionSR** מציין שהרשת המלאה עובדת ברמה 1. **LiveActionSR + Board** משלב אותה עם חידוד ללוח ברמות 2 ו־3. **Board** לבדו מציין עיבוד מקומי קל ללא הרשת המלאה.
+4. לסיום לחצו **עצור שיתוף** בפאנל או דרך כפתור השיתוף של Chrome. השיתוף יופסק גם בכיבוי השיפור, בסימון מחדש או ביציאה מהעמוד. מזעור הסרגל משאיר את השיפור פעיל.
+
+המצב המלא דורש Chrome למחשב עם [Element Capture](https://developer.chrome.com/docs/web-platform/element-capture), תמיכת WebGL2 וחיתוך של עד 150,000 פיקסלים. השאירו את הנגן גלוי. אם השיתוף אינו זמין או נדחה, אפשר להמשיך עם Board. האישור זמני ויש לחדש אותו בכל הפעלה של השיתוף.
+
+Chrome מבקש גישה לכרטיסייה. התוסף מגביל את הזרם למשטח שמכיל רק את החיתוך שסימנתם, לפני שהוא מחבר את הזרם לעיבוד. בחירת חלון, מסך או כרטיסייה אחרת אינה נתמכת. אין בקשה לשמע, למצלמת המחשב או למיקרופון. התוסף אינו מקליט, שומר או מעלה פריימים. השתמשו בשיתוף רק כאשר יש לכם רשות לכך.
+
 ## פרטיות ותאימות
 
 - סקריפט התוכן מוגבל לדפים בכתובת `https://moodle.bgu.ac.il/moodle/blocks/video/viewvideo.php*`. התוסף מסתמך על מבנה הנגן Video.js של האתר ועלול לדרוש התאמה אם האתר ישתנה.
@@ -52,6 +63,6 @@
 Load the extension directory directly. Chrome schedules rendering with requestVideoFrameCallback. The original Video.js element retains audio, timing and controls.
 
 - **Board** runs in the browser's display pipeline, including on cross-origin recordings. Four mirrored 5×5 predictors reconstruct the four subpixels around each sample. The implementation uses one 10×10 convolution over a zero-inserted grid. The coefficients sum to one per phase. The next pass estimates a luminance correction learned from blurred strokes and limits it near dark shapes. A motion gate reduces noise in stable regions and drops history after a seek. It does not perform motion compensation. No global brightness or contrast adjustment is applied.
-- **4×** adds a second reconstruction pass with three learned taps per axis and mirrored subpixel positions. The runtime counter measures video frame callbacks during processing. It is not a GPU benchmark.
-- **LiveActionSR** uses the bundled Balanced network on eligible WebGL2 inputs up to 150,000 source pixels. At levels 2 and 3 the result is blended with Board. The interface indicates the active path. See [third-party notices](THIRD_PARTY.md).
+- **4×** adds a second reconstruction pass with three learned taps per axis and mirrored subpixel positions. The counter measures processing callbacks during playback, including restricted frames accepted for inference in full model mode. It is not a GPU benchmark.
+- **LiveActionSR** uses the bundled Balanced network on eligible WebGL2 inputs up to 150,000 source pixels. At levels 2 and 3 the result is blended with Board. The network outputs 2×. At 4×, a separate learned pass doubles that result. For cross-origin sources, camera.js requests opt-in self-capture, waits for restrictTo() to resolve on the dedicated crop canvas and feeds those frames to WebGL2. The interface indicates the active path. See [third-party notices](THIRD_PARTY.md).
 - Run `node training/distill.js` followed by `node training/ink.js` and `node training/refine.js` from the repository root to reproduce the Board weights. The first stage combines LiveActionSR predictions with clean synthetic targets. The second learns a residual lookup table using synthetic marker strokes. Reported PSNR values measure individual stages on generated validation data. They do not measure actual lecture accuracy. The older training/train.js and model.js files are historical experiments and are not loaded by the extension.

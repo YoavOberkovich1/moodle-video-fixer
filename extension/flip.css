@@ -35,3 +35,10 @@
 }
 #my-player > .lf-restored[hidden] { display:none !important; }
 #my-player > .lf-host { container-type: inline-size; }
+/* Only the unprocessed camera crop belongs to the restricted capture target.
+   It stays behind the video, isolated from controls and processed output. */
+#my-player > canvas.lf-input {
+  isolation:isolate; position:absolute; left:0; top:0;
+  width:auto; height:auto; pointer-events:none; z-index:-1;
+  background:black;
+}

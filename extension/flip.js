@@ -82,7 +82,7 @@
         p.setAttribute('d',icons[icon]);s.append(p);b.append(s);
       }
       if(caption)add('span',b,'',title);
-      b.addEventListener('click',e=>{e.preventDefault();fn();if(e.detail)b.blur();});
+      b.addEventListener('click',e=>{e.preventDefault();fn(e);if(e.detail)b.blur();});
       return b;
     }
     const pressed=(b,on)=>b.setAttribute('aria-pressed',String(on));
@@ -180,6 +180,13 @@
     }
     const focus=add('div',panel,'status');
     const status=add('div',panel,'status');
+    const live=button(panel,'הפעל מודל מלא',e=>{
+      if(access.active){access.stop();return;}
+      if(!e.isTrusted||!sharp||video.readyState<2)return;
+      access.start();
+    },null,true,'compare');
+    const notice=add('div',panel,'status');
+    notice.style.direction='rtl';notice.setAttribute('role','status');
     const compare=button(panel,'השוואה למקור',()=>{split=!split;comparison();},'compare',true,'compare');
     function comparison(){
       divider.hidden=!split||!enlarged();
@@ -204,6 +211,27 @@
     const intermediate=document.createElement('canvas').getContext('2d',{alpha:false});
     let phases=null,engine=null,failed=false,calibrated=true;
     let count=0,start=0,rate='';
+    const access=cameraAccess(video,source.canvas,now=>{
+      if(!video.paused)track(now);
+      paint(true);
+    },message=>{
+      count=start=0;rate='';updateAccess(message);
+      if(!access.active&&sharp&&host.isConnected)paint();
+    });
+    function updateAccess(message=''){
+      const active=access.active;
+      const size=video.videoWidth*region.w*video.videoHeight*region.h;
+      const title=active?'עצור שיתוף':'הפעל מודל מלא';
+      label(live,title);live.firstChild.textContent=title;
+      live.disabled=!active&&(!access.supported||!sharp||video.readyState<2||size>150000);
+      live.hidden=notice.hidden=!sharp;
+      notice.textContent=message||(active?(access.input?'עיבוד מקומי · ללא שמע או שמירה':'ממתין לשיתוף הכרטיסייה הנוכחית'):
+        !access.supported?'נדרש Chrome עם Element Capture':size>150000?'סמנו אזור קטן יותר':
+        'שתפו רק את הכרטיסייה הזו · ללא שמע או שמירה');
+    }
+    function endAccess(){access.stop();}
+    window.addEventListener('pagehide',endAccess);
+    video.addEventListener('emptied',endAccess);
     function track(now){
       if(!start)start=now;
       count++;
@@ -213,7 +241,7 @@
       }
     }
     function report(message){if(status.textContent!==message)status.textContent=message;}
-    function predict(){
+    function predict(incoming){
       const W=video.videoWidth,H=video.videoHeight;
       const w=Math.max(1,Math.round(W*region.w)),h=Math.max(1,Math.round(H*region.h));
       const input=source.canvas;
@@ -236,28 +264,41 @@
         restored.width=w*factor;restored.height=h*factor;
       }
       const dst=factor===4?intermediate:output;
-      source.drawImage(video,region.x?W-w:0,region.y?H-h:0,w,h,0,0,w,h);
+      if(!incoming){
+        source.drawImage(video,region.x?W-w:0,region.y?H-h:0,w,h,0,0,w,h);
+        access.updated();
+      }
+      const restricted=access.input;
+      const pixels=restricted||input;
+      if(restricted&&(pixels.width!==w||pixels.height!==h)){access.stop('אזור הווידאו השתנה');return;}
       let full=false;
-      if(!failed&&w*h<=150000&&video.currentSrc&&(video.crossOrigin||new URL(video.currentSrc).origin===location.origin)){
+      if(w*h<=150000&&(restricted||(!failed&&video.currentSrc&&(video.crossOrigin||new URL(video.currentSrc).origin===location.origin)))){
         try{
           engine??=liveSR();
-          dst.drawImage(engine(input),0,0);full=true;
-        }catch{failed=true;}
+          const up=engine(pixels);
+          // Keep page-visible canvases origin-tainted on cross-origin playback.
+          if(restricted)output.drawImage(input,0,0,1,1);
+          dst.drawImage(up,0,0);full=true;
+        }catch(err){
+          failed=true;engine=null;
+          if(restricted){access.stop('המודל לא זמין · '+err.name);return;}
+        }
       }
       if(!full||level>1){
         dst.globalAlpha=full?(level===2?.45:.75):1;
-        try{phases.render(input,dst,level-1,video.currentTime);}
+        try{phases.render(pixels,dst,level-1,video.currentTime);}
         finally{dst.globalAlpha=1;}
       }
       if(factor===4)phases.double(dst.canvas,output);
       restored.hidden=!enlarged();
       const model=full?(level===1?'LiveActionSR':'LiveActionSR + Board'):'Board';
-      report(model+'  ·  '+w+'×'+h+' → '+restored.width+'×'+restored.height+rate);
+      report(model+'  ·  '+w+'×'+h+' → '+restored.width+'×'+restored.height+(video.paused?'':rate));
     }
     function place(el,r){
       Object.assign(el.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
     }
     function readiness(){
+      updateAccess();
       waiting.hidden=!enlarged()||video.readyState>=2;
       if(video.readyState>=2)layout();
     }
@@ -291,12 +332,19 @@
       player.style.setProperty('--lf-clip',f.clip.map(n=>n+'px').join(' '));
       paint();
     }
-    function paint(){
+    function paint(incoming=false){
       if(mode==='select'||video.readyState<2||!video.videoWidth||!enlarged()&&!preview)return;
       if(sharp){
-        try{predict();}
+        try{
+          if(incoming||!access.input||video.paused)predict(incoming);
+          else{
+            const W=video.videoWidth,H=video.videoHeight,w=source.canvas.width,h=source.canvas.height;
+            source.drawImage(video,region.x?W-w:0,region.y?H-h:0,w,h,0,0,w,h);
+            access.updated();
+          }
+        }
         catch(e){
-          sharp=false;split=false;comparison();restored.hidden=true;
+          sharp=false;access.stop();split=false;comparison();restored.hidden=true;
           pressed(toggle,false);pressed(quality,false);compare.disabled=true;
           report('שיפור לא זמין · '+e.message.slice(0,50));
         }
@@ -311,6 +359,7 @@
         else ctx.drawImage(video,region.x?video.videoWidth-w:0,region.y?video.videoHeight-h:0,w,h,0,0,w,h);
         return;
       }
+      if(incoming)return;
       const W=Math.min(800,video.videoWidth),H=Math.round(W*video.videoHeight/video.videoWidth);
       if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
       ctx.drawImage(video,0,0,W,H);
@@ -318,7 +367,7 @@
     }
     function run(){
       if(mode!=='select'&&(sharp&&enlarged()||preview&&(enlarged()||sharp||scales.original!==1))&&video.isConnected){
-        frame=video.requestVideoFrameCallback(now=>{frame=null;if(sharp)track(now);paint();run();});
+        frame=video.requestVideoFrameCallback(now=>{frame=null;if(sharp&&!access.input)track(now);paint();run();});
       }
     }
     function show(next){
@@ -327,6 +376,8 @@
       const changed=mode!==next;
       drag=null;mode=next;
       const choosing=mode==='select',swapped=mode==='swapped',large=enlarged();
+      if(!sharp||choosing||!large&&!preview)access.stop();
+      updateAccess();
       waiting.hidden=!large||video.readyState>=2;
       player.classList.toggle('lf-selecting',choosing);
       player.classList.toggle('lf-swapped',large);
@@ -446,6 +497,8 @@
     return ()=>{
       sharp=false;preview=false;show('original');
       observer.disconnect();
+      window.removeEventListener('pagehide',endAccess);
+      video.removeEventListener('emptied',endAccess);
       host.remove();
       phases?.dispose();
       document.removeEventListener('pointerdown',outside,true);

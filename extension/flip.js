@@ -1,0 +1,317 @@
+(() => {
+  'use strict';
+  const G = FlipGeometry;
+  function mount(video) {
+    const player=video.parentElement;
+    const host=document.createElement('div');
+    host.className='lf-host';
+    const root=host.attachShadow({mode:'open'});
+    const add=(tag,parent,cls='',text='')=>{
+      const el=document.createElement(tag);
+      el.className=cls;
+      el.textContent=text;
+      parent.append(el);
+      return el;
+    };
+    add('style',root,'',`
+      [hidden]{display:none!important}
+      *{box-sizing:border-box}
+      .tools{position:absolute;top:12px;left:50%;transform:translateX(-50%);
+        max-width:96%;width:max-content;display:flex;flex-wrap:wrap;justify-content:center;
+        gap:5px;align-items:center;background:#101923f5;color:#fff;padding:5px;
+        border:1px solid #ffffff36;border-radius:13px;box-shadow:0 2px 12px #0003;
+        font:500 14px/1.35 system-ui,Arial,sans-serif;direction:rtl;
+        opacity:var(--lf-idle,1);transition:opacity .15s;pointer-events:auto}
+      .tools:hover,.tools:focus-within,.tools.open{opacity:1}
+      .tools span{padding:0 8px}
+      button{cursor:pointer;border:0;color:inherit;background:#2c3b4a;
+        border-radius:8px;font:inherit;padding:7px 11px}
+      button:hover{background:#43536a}
+      button:focus-visible{outline:2px solid white;outline-offset:1px}
+      .main{background:#93f4d6;color:#062c28;font-weight:700}
+      .main:hover{background:#c6fff0}
+      button:disabled{opacity:.45;cursor:default}
+      .slide{pointer-events:auto;position:absolute;padding:0;background:black;
+        border:1px solid #afcbca;box-shadow:0 1px 12px #0005;overflow:hidden}
+      canvas{display:block;width:100%;height:100%;object-fit:contain}
+      .surface{position:absolute;pointer-events:auto;cursor:crosshair;touch-action:none;
+        user-select:none;overflow:hidden;outline:2px dashed #90f4dc;outline-offset:-2px;
+        background:#07131a22}
+      .surface>*{position:absolute;pointer-events:none}
+      .box{border:2px solid #73ffe1;box-shadow:0 0 0 9999px #040b1355,inset 0 0 0 1px #0007}
+      .corner{width:70px;height:46px;border:solid #8affda;border-width:5px 0 0 5px;
+        filter:drop-shadow(0 0 3px #000)}
+      .corner:after{content:"";position:absolute;left:54px;top:16px;width:13px;height:13px;
+        background:#8affda;border-radius:100%;box-shadow:0 0 0 2px #10232b}
+    `);
+    const button=(parent,title,fn,cls='')=>{
+      const b=add('button',parent,cls,title);
+      b.type='button';
+      b.addEventListener('click',e=>{e.preventDefault();fn();if(e.detail)b.blur();});
+      return b;
+    };
+    // The player can display a poster before it has a decoded frame.
+    // Keep the play button clickable and explain the pending state.
+    const waiting=add('span',root,'','הפעילו את הסרטון בנגן כדי לראות את ההחלפה');
+    waiting.style.cssText='position:absolute;top:28%;left:50%;transform:translateX(-50%);background:#142434;color:white;padding:10px;border-radius:8px;font:15px system-ui;text-align:center';
+    function readiness(){
+      waiting.hidden=mode!=='swapped'||video.readyState>=2;
+      if(video.readyState>=2)layout();
+    }
+    const slide=button(root,'',()=>show('original'),'slide');
+    slide.title='חזרה למצגת';
+    slide.setAttribute('aria-label',slide.title);
+    const canvas=add('canvas',slide);
+    const ctx=canvas.getContext('2d',{alpha:false});
+    const surface=add('div',root,'surface');
+    const box=add('div',surface,'box');
+    for (const [x,y] of [[0,0],[1,0],[0,1],[1,1]]) {
+      const corner=add('div',surface,'corner');
+      corner.style.cssText=(x?'right':'left')+':0;'+(y?'bottom':'top')+':0;transform:scale('+(1-2*x)+','+(1-2*y)+')';
+    }
+    const tools=add('div',root,'tools');
+    const info=add('span',tools);
+    info.setAttribute('role','status');
+    const main=button(tools,'הפעל',activate,'main');
+    const edit=button(tools,'סימון מחדש',select);
+    const hide=button(tools,'הסתר מצגת',()=>{preview=!preview;show('swapped');});
+    const sharpen=button(tools,'חדד תמונה',()=>{
+      sharp=!sharp;
+      show('swapped');
+    });
+    const accept=button(tools,'אישור והחלפה',confirmSelection,'main');
+    const cancel=button(tools,'ביטול',()=>show(previous));
+    // Reference from the same document as the video, outside the shadow tree.
+    const svg=(name,attrs,parent)=>{
+      const el=document.createElementNS('http://www.w3.org/2000/svg',name);
+      for (const [key,value] of Object.entries(attrs)) el.setAttribute(key,value);
+      parent.append(el);
+      return el;
+    };
+    const filters=svg('svg',{width:'0',height:'0','aria-hidden':'true'},player);
+    filters.style.position='absolute';
+    const kernel=svg('filter',{id:'lf-sharpen-board',x:'0%',y:'0%',width:'100%',height:'100%',
+      'color-interpolation-filters':'sRGB'},filters);
+    svg('feConvolveMatrix',{order:'3',kernelMatrix:FlipModel.kernel.join(' '),
+      divisor:'1',preserveAlpha:'true',edgeMode:'duplicate'},kernel);
+    const restored=document.createElement('canvas');
+    restored.className='lf-restored';
+    restored.hidden=true;
+    video.after(restored);
+    const output=restored.getContext('2d',{alpha:false});
+    const input=document.createElement('canvas');
+    const source=input.getContext('2d',{willReadFrequently:true,alpha:false});
+    const params=new Float32Array(FlipModel.weights);
+    let sharp=false, fallback=!source||!output||!video.requestVideoFrameCallback, pixels=null;
+    function setSharpness(){
+      const enabled=mode==='swapped'&&sharp;
+      player.classList.toggle('lf-sharp',enabled&&fallback);
+      sharpen.setAttribute('aria-pressed',String(sharp));
+      sharpen.textContent=!sharp?'חדד תמונה':fallback?'כיבוי חידוד בסיסי':'כיבוי חידוד AI ×2';
+      sharpen.title=!sharp?'חיזוי פרטים ניסיוני. בדקו סימנים מול המקור':fallback?
+        'העיבוד המלא אינו זמין. מופעל מסנן מקומי':'הערכה בלבד. לחצו להשוואה למקור';
+      if(!enabled||fallback){
+        restored.hidden=true;
+        pixels=null;
+        restored.width=input.width=0;
+      }
+    }
+    function predict(){
+      const W=video.videoWidth,H=video.videoHeight;
+      const sw=Math.max(1,Math.round(W*region.w)), sh=Math.max(1,Math.round(H*region.h));
+      const x=region.x===0?0:W-sw,y=region.y===0?0:H-sh;
+      // Bound CPU work on large selections. Never downsample an HD board to run SR.
+      if(sw*sh>150000){restored.hidden=true;player.classList.add('lf-sharp');
+        sharpen.textContent='כיבוי חידוד בסיסי';return;}
+      try {
+        if(input.width!==sw||input.height!==sh||!pixels){
+          input.width=sw;input.height=sh;restored.width=2*sw;restored.height=2*sh;
+          pixels=output.createImageData(2*sw,2*sh);
+        }
+        source.drawImage(video,x,y,sw,sh,0,0,sw,sh);
+        const img=source.getImageData(0,0,sw,sh);
+        restoreBoard(img.data,pixels.data,sw,sh,params);
+        output.putImageData(pixels,0,0);
+        restored.hidden=false;
+      } catch {
+        // Respect cross-origin restrictions. No alternate fetch or capture.
+        fallback=true;setSharpness();
+      }
+    }
+    player.append(host);
+
+    let mode='original',previous='original',region=null,draft=null,drag=null;
+    let preview=!!(ctx && video.requestVideoFrameCallback),frame=null;
+    function picture() {
+      return G.picture(video.clientWidth,video.clientHeight,video.videoWidth,video.videoHeight);
+    }
+    function place(el,r) {
+      Object.assign(el.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
+    }
+    function layout() {
+      if (!video.videoWidth || !video.clientWidth || !video.clientHeight) {
+        if(mode==='select')info.textContent='הפעילו תחילה את הסרטון בנגן';
+        return;
+      }
+      const pic=picture();
+      if(mode==='select') {
+        if(!draft && info.textContent==='הפעילו תחילה את הסרטון בנגן')info.textContent='גררו מאחת הפינות פנימה';
+        place(surface,pic);
+        box.hidden=!draft;
+        if(draft) place(box,{x:draft.x*pic.w,y:draft.y*pic.h,w:draft.w*pic.w,h:draft.h*pic.h});
+      } else if(mode==='swapped'){
+        const f=G.fit(pic,region);
+        player.style.setProperty('--lf-transform','translate('+f.tx+'px,'+f.ty+'px) scale('+f.s+')');
+        player.style.setProperty('--lf-clip',f.clip.map(n=>n+'px').join(' '));
+        place(slide,f);
+        paint();
+      }
+    }
+    function paint() {
+      if(mode!=='swapped'||video.readyState<2||!video.videoWidth)return;
+      if(sharp&&!fallback)predict();
+      if(!preview||!ctx)return;
+      const W=Math.min(800,video.videoWidth),H=Math.round(W*video.videoHeight/video.videoWidth);
+      if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
+      try {
+        ctx.drawImage(video,0,0,W,H);
+        ctx.fillStyle='#000';
+        ctx.fillRect(...G.mask(region,W,H));
+      } catch {
+        preview=false;
+        show('swapped');
+      }
+    }
+    function nextFrame() {
+      frame=null;
+      if(mode!=='swapped'||!video.isConnected)return;
+      paint();
+      if(preview||(sharp&&!fallback))frame=video.requestVideoFrameCallback(nextFrame);
+    }
+    function show(next) {
+      if(frame!==null){video.cancelVideoFrameCallback(frame);frame=null;}
+      drag=null;
+      mode=next;
+      waiting.hidden=mode!=='swapped'||video.readyState>=2;
+      const choosing=mode==='select',swapped=mode==='swapped';
+      player.classList.toggle('lf-selecting',choosing);
+      player.classList.toggle('lf-swapped',swapped);
+      tools.classList.toggle('open',choosing);
+      surface.hidden=accept.hidden=cancel.hidden=info.hidden=!choosing;
+      main.hidden=choosing;
+      edit.hidden=choosing||!region;
+      sharpen.hidden=!swapped;
+      setSharpness();
+      hide.hidden=!swapped||!ctx||!video.requestVideoFrameCallback;
+      slide.hidden=!swapped||!preview;
+      main.textContent=swapped?'חזרה למצגת':region?'החלף תצוגה':'הפעל';
+      main.title='Lecture Flip · Alt+Shift+L';
+      hide.textContent=preview?'הסתר מצגת':'הצג מצגת';
+      if(!swapped){
+        player.style.removeProperty('--lf-transform');
+        player.style.removeProperty('--lf-clip');
+      }
+      if(slide.hidden){canvas.width=0;canvas.height=0;}
+      layout();
+      if(swapped&&(preview||(sharp&&!fallback)))frame=video.requestVideoFrameCallback(nextFrame);
+    }
+    function select(){
+      previous=mode;
+      draft=null;
+      accept.disabled=true;
+      info.textContent='גררו מאחת הפינות פנימה';
+      show('select');
+    }
+    function confirmSelection(){
+      if(!draft||drag||accept.disabled)return;
+      region=draft;
+      sharp=false;
+      preview=!!(ctx && video.requestVideoFrameCallback);
+      show('swapped');
+    }
+    function activate(){
+      if(mode==='select')return;
+      if(!region)select();
+      else show(mode==='swapped'?'original':'swapped');
+    }
+    function point(e){
+      const r=surface.getBoundingClientRect();
+      return {x:e.clientX-r.left,y:e.clientY-r.top,w:r.width,h:r.height};
+    }
+    function updateDrag(e){
+      if(!drag||drag.id!==e.pointerId)return;
+      const p=point(e);
+      draft=G.rectangle(drag.a,p.x/p.w,p.y/p.h);
+      const w=Math.round(draft.w*video.videoWidth),h=Math.round(draft.h*video.videoHeight);
+      const valid=draft.w*p.w>=20&&draft.h*p.h>=16&&draft.w<=.8&&draft.h<=.8;
+      info.textContent=valid?w+' × '+h+' px':'סמנו חלון קטן יותר מהמסך';
+      drag.valid=valid;
+      layout();
+    }
+    surface.addEventListener('pointerdown',e=>{
+      if(e.button!==0||drag)return;
+      e.preventDefault();
+      const p=point(e),a=G.anchor(p.x,p.y,p.w,p.h);
+      if(!a){info.textContent='יש להתחיל באחת מארבע הפינות';return;}
+      drag={a,id:e.pointerId};
+      accept.disabled=true;
+      surface.setPointerCapture(e.pointerId);
+      updateDrag(e);
+    });
+    surface.addEventListener('pointermove',updateDrag);
+    surface.addEventListener('pointerup',e=>{
+      if(!drag||drag.id!==e.pointerId)return;
+      updateDrag(e);
+      accept.disabled=!drag.valid;
+      drag=null;
+      if(accept.disabled){draft=null;info.textContent='נסו שוב מהפינה לכיוון המרכז';}
+      layout();
+    });
+    surface.addEventListener('lostpointercapture',()=>{
+      if(drag){drag=null;draft=null;accept.disabled=true;layout();}
+    });
+    for(const type of ['click','dblclick','pointerdown','mousedown','mouseup','touchstart','touchend']){
+      host.addEventListener(type,e=>e.stopPropagation());
+    }
+    function key(e) {
+      if(e.repeat||e.target.isContentEditable||e.target.closest?.('input,textarea,select'))return;
+      let action;
+      if(e.altKey&&e.shiftKey&&e.code==='KeyL'&&!e.ctrlKey&&!e.metaKey)action=activate;
+      else if(mode==='select'&&e.key==='Escape')action=()=>show(previous);
+      else if(mode==='select'&&e.key==='Enter'&&!root.activeElement)action=confirmSelection;
+      if(action){e.preventDefault();e.stopPropagation();action();}
+    }
+    const observer=new ResizeObserver(layout);
+    observer.observe(video);
+    video.addEventListener('loadeddata',readiness);
+    video.addEventListener('canplay',readiness);
+    video.addEventListener('resize',layout);
+    video.addEventListener('loadedmetadata',layout);
+    video.addEventListener('seeked',paint);
+    document.addEventListener('keydown',key,true);
+    show('original');
+    return ()=>{
+      show('original');
+      observer.disconnect();
+      host.remove();
+      filters.remove();
+      restored.remove();
+      video.removeEventListener('loadeddata',readiness);
+      video.removeEventListener('canplay',readiness);
+      video.removeEventListener('resize',layout);
+      video.removeEventListener('loadedmetadata',layout);
+      video.removeEventListener('seeked',paint);
+      document.removeEventListener('keydown',key,true);
+    };
+  }
+  let current=null,dispose=null;
+  function connect(){
+    const v=document.querySelector('#my-player > video.vjs-tech');
+    if(v===current&&(!v||v.parentElement.querySelector(':scope > .lf-host')))return;
+    if(dispose)dispose();
+    current=v;
+    dispose=v?mount(v):null;
+  }
+  connect();
+  new MutationObserver(connect).observe(document.body,{childList:true,subtree:true});
+})();

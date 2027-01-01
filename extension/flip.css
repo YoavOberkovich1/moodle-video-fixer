@@ -1,0 +1,39 @@
+#my-player.lf-swapped {
+  overflow: clip !important;
+  background: black !important;
+}
+#my-player.lf-swapped > video.vjs-tech {
+  object-fit: contain !important;
+  object-position: center !important;
+  transform-origin: 0 0 !important;
+  transform: var(--lf-transform) !important;
+  clip-path: inset(var(--lf-clip)) !important;
+}
+#my-player > .lf-host {
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 2;
+  direction: rtl;
+}
+#my-player.vjs-user-inactive:not(.vjs-paused) > .lf-host {
+  --lf-idle: 0;
+}
+#my-player.lf-selecting > .lf-host { z-index: 100; }
+/* Keep the player's own controls on top of a lower-corner preview. */
+#my-player.lf-swapped > .vjs-control-bar { z-index: 4; }
+/* Video.js can show a still over a decoded frame until the first play. */
+#my-player.lf-swapped .vjs-poster { display:none !important; }
+#my-player.lf-swapped > video.vjs-tech {
+  visibility:visible !important;
+  opacity:1 !important;
+}
+#my-player.lf-swapped.lf-sharp > video.vjs-tech {
+  filter: url("#lf-sharpen-board") !important;
+}
+#my-player > .lf-restored {
+  position:absolute; inset:0; width:100%; height:100%; object-fit:contain;
+  background:black; pointer-events:none;
+}
+#my-player > .lf-restored[hidden] { display:none !important; }

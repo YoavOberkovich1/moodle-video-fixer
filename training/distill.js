@@ -1,7 +1,7 @@
 // Distil LiveActionSR and clean synthetic board strokes into 4 subpixel predictors.
 // Run from repository root with Node. No recording is needed.
 const fs=require('node:fs');
-const layers=require('node:vm').runInNewContext(fs.readFileSync('extension/live-weights.js','utf8')+';LiveWeights');
+const layers=require('node:vm').runInNewContext(fs.readFileSync('training/live-weights.js','utf8')+';LiveWeights');
 let seed=392328;
 const random=()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296);
 const clamp=x=>Math.min(1,Math.max(0,x));

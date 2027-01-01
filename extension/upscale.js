@@ -1,4 +1,4 @@
-// Display-only 2x and 4x super-resolution. No video pixels are read by the extension.
+// Display-only 2x super-resolution. No recording pixels are read back into JavaScript.
 // A zero-inserted input and one transposed convolution implement 4 subpixel filters.
 function phaseRenderer(player){
   const svg=(tag,parent,attrs)=>{
@@ -22,7 +22,6 @@ function phaseRenderer(player){
     return 'url("#'+id+'")';
   }
   const filters=PhaseWeights.map((weights,i)=>phaseFilter(weights,'lf-phase-'+i,5));
-  const refine=phaseFilter(RefineWeights.flatMap(a=>RefineWeights.map(b=>a*b)),'lf-refine',3);
   // A luminance residual keeps dark marker strokes neutral on a tinted board.
   const details=InkResidual.map((table,index)=>{
     const id='lf-ink-'+index;
@@ -77,7 +76,7 @@ function phaseRenderer(player){
   }
   const tile=document.createElement('canvas');tile.width=tile.height=2;
   const t=tile.getContext('2d');t.fillRect(0,0,2,2);t.clearRect(0,0,1,1);
-  // Keep separate buffers for both stages to avoid reallocations during playback.
+  // Keep reusable buffers to avoid reallocations during playback.
   function stage(){
     const padded=ctx(),sparse=ctx(),filtered=ctx();
     const zeros=sparse.createPattern(tile,'repeat');
@@ -103,7 +102,7 @@ function phaseRenderer(player){
       return filtered.canvas;
     };
   }
-  const first=stage(),second=stage();
+  const first=stage();
   function render(src,out,index,time){
     if(time!==undefined)src=temporal(src,time);
     const frame=first(src,filters[index]);
@@ -115,10 +114,6 @@ function phaseRenderer(player){
     }
     const w=src.width*2,h=src.height*2;
     out.drawImage(time===undefined?frame:detail.canvas,6,6,w,h,0,0,w,h);
-  }
-  function double(src,out){
-    const w=src.width*2,h=src.height*2;
-    out.drawImage(second(src,refine),6,6,w,h,0,0,w,h);
   }
   function check(){
     // Only generated bars. Detect ignored canvas filters and phase misalignment.
@@ -146,9 +141,7 @@ function phaseRenderer(player){
       if(Math.abs(dest.getImageData(12,8,1,1).data[0]-v)>2)throw Error('בדיקת תנועה נכשלה');
     }
     stamp=null;
-    double(sample.canvas,dest);
-    const probe=dest.getImageData(0,0,24,16).data;
-    return probe.every((v,i)=>i%4===3||Math.abs(v-170)<=2);
+    return true;
   }
-  return {render,double,check,reset:()=>{stamp=null;},dispose:()=>defs.remove()};
+  return {render,check,reset:()=>{stamp=null;},dispose:()=>defs.remove()};
 }

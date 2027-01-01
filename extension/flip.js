@@ -96,20 +96,6 @@
     const divider=add('div',root,'divider');
     add('span',divider,'','מקור').style.right='6px';
     add('span',divider,'','משופר').style.left='6px';
-    // Optional direct reference from the same frame. Never fed to capture.
-    const writing=add('canvas',root);
-    writing.style.cssText='position:absolute;pointer-events:none;object-fit:fill';
-    writing.hidden=true;
-    const ink=writing.getContext('2d');
-    // Fade the reference on dark foreground objects, including the presenter.
-    const alphaMask=document.createElement('canvas').getContext('2d',{alpha:false});
-    const ns='http://www.w3.org/2000/svg';
-    const defs=document.createElementNS(ns,'svg'),paper=document.createElementNS(ns,'filter');
-    defs.style.cssText='position:absolute;width:0;height:0';player.append(defs);defs.append(paper);
-    paper.id='lf-paper';paper.setAttribute('color-interpolation-filters','sRGB');
-    const matte=document.createElementNS(ns,'feColorMatrix');
-    matte.setAttribute('values','0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 1.2 3.4 0.4 0 -2.55');
-    paper.append(matte);
     const mini=add('div',root,'mini');
     const slide=button(mini,'הגדל מצלמה',swap,null,false,'tile');
     const canvas=add('canvas',slide);
@@ -158,12 +144,6 @@
       if(panel.hidden&&!sharp){sharp=true;preview=true;show(mode);}
       pop(panel.hidden);
     },'quality',true);
-    const reference=button(tools,'לוח מקורי',()=>{
-      writing.hidden=!writing.hidden;
-      preview=writing.hidden;
-      pop(false);show(mode);
-    },null,true);
-    reference.title='הצגת הפאנל המקורי מעל ההקרנה · מתאים כשהתוכן זהה';
     const edit=button(tools,'סימון מחדש',()=>select(enlarged()?mode:'swapped'),'crop');
     const fold=button(tools,'מזער סרגל',()=>foldTools(true),'minus');
     const unfold=button(root,'פתח סרגל',()=>foldTools(false),'plus',false,'unfold');
@@ -184,40 +164,11 @@
       b.title=['מרצה · עדין','מרצה ולוח · מאוזן','כתב דהוי · חזק'][n-1];
       return b;
     });
-    let resolution=4,canDouble=true;
-    const scaleRow=add('div',panel,'row');add('span',scaleRow,'','רזולוציה');
-    const scaleGroup=add('div',scaleRow,'levels');
-    const choices=[2,4].map(factor=>{
-      const b=button(scaleGroup,'הגדלה פי '+factor,()=>{
-        resolution=factor;sharp=true;show(mode);
-      });
-      b.textContent='×'+factor;return b;
-    });
-    function refreshScale(){
-      choices.forEach((b,i)=>pressed(b,resolution===2*(i+1)));
-      choices[1].disabled=!canDouble;
-      choices[1].title=canDouble?'הכפלת רזולוציה נוספת':'בחרו אזור קטן יותר או בדקו תמיכת דפדפן';
-    }
-    let qualityMode=true;
-    const netRow=add('div',panel,'row');add('span',netRow,'','מודל');
-    const nets=add('div',netRow,'levels');
-    const netBtns=['Balanced','Quality'].map((name,i)=>{
-      const b=button(nets,name,()=>{qualityMode=!!i;show(mode);},null,true);
-      b.style.cssText='width:auto;font-size:12px';return b;
-    });
     const focus=add('div',panel,'status');
     const status=add('div',panel,'status');
-    const live=button(panel,'הפעל מודל מלא',e=>{
-      if(access.active){access.stop();return;}
-      if(!e.isTrusted||!sharp||video.readyState<2)return;
-      access.start();
-    },null,true,'compare');
-    const notice=add('div',panel,'status');
-    notice.style.direction='rtl';notice.setAttribute('role','status');
     const compare=button(panel,'השוואה למקור',()=>{split=!split;comparison();},'compare',true,'compare');
     function comparison(){
       divider.hidden=!split||!enlarged();
-      writing.style.clipPath=split?'inset(0 0 0 53.33%)':'none';
       restored.style.clipPath=split?'inset(0 0 0 50%)':'none';
       pressed(compare,split);
     }
@@ -236,109 +187,28 @@
     restored.className='lf-restored';restored.hidden=true;video.after(restored);
     const output=restored.getContext('2d',{alpha:false});
     const source=document.createElement('canvas').getContext('2d',{alpha:false});
-    const intermediate=document.createElement('canvas').getContext('2d',{alpha:false});
-    let phases=null,failed=false,calibrated=true;
-    const engines=[];
-    let count=0,start=0,rate='';
-    const access=cameraAccess(video,source.canvas,now=>{
-      if(!video.paused)track(now);
-      paint(true);
-    },message=>{
-      count=start=0;rate='';updateAccess(message);
-      if(!access.active&&sharp&&host.isConnected)paint();
-    });
-    function updateAccess(message=''){
-      const active=access.active;
-      netRow.hidden=!access.input;
-      netBtns.forEach((b,i)=>pressed(b,!!i===qualityMode));
-      const size=video.videoWidth*region.w*video.videoHeight*region.h;
-      const title=active?'עצור שיתוף':'הפעל מודל מלא';
-      label(live,title);live.firstChild.textContent=title;
-      live.disabled=!active&&(!access.supported||!sharp||video.readyState<2||size>150000);
-      live.hidden=notice.hidden=!sharp;
-      notice.textContent=message||(active?(access.input?'עיבוד מקומי · ללא שמע או שמירה':'ממתין לשיתוף הכרטיסייה הנוכחית'):
-        !access.supported?'נדרש Chrome עם Element Capture':size>150000?'סמנו אזור קטן יותר':
-        'שתפו רק את הכרטיסייה הזו · ללא שמע או שמירה');
-    }
-    function endAccess(){access.stop();}
-    window.addEventListener('pagehide',endAccess);
-    video.addEventListener('emptied',endAccess);
-    function track(now){
-      if(!start)start=now;
-      count++;
-      if(now-start>=1200){
-        rate=' · '+Math.round(1000*(count-1)/(now-start))+' fps';
-        start=now;count=1;
-      }
-    }
+    let phases=null;
     function report(message){if(status.textContent!==message)status.textContent=message;}
-    function predict(incoming){
+    function predict(){
       const W=video.videoWidth,H=video.videoHeight;
       const w=Math.max(1,Math.round(W*region.w)),h=Math.max(1,Math.round(H*region.h));
       const input=source.canvas;
-      if(input.width!==w||input.height!==h){
-        input.width=w;input.height=h;
-        intermediate.canvas.width=w*2;intermediate.canvas.height=h*2;
-      }
+      if(input.width!==w||input.height!==h){input.width=w;input.height=h;}
       if(!phases){
         const candidate=phaseRenderer(player);
-        try{calibrated=candidate.check();phases=candidate;}
+        try{candidate.check();phases=candidate;}
         catch(err){candidate.dispose();throw err;}
       }
-      const eligible=calibrated&&w*h<=150000;
-      if(canDouble!==eligible){
-        canDouble=eligible;if(!canDouble)resolution=2;
-        refreshScale();
-      }
-      const factor=resolution;
-      if(restored.width!==w*factor||restored.height!==h*factor){
-        restored.width=w*factor;restored.height=h*factor;
-      }
-      const dst=factor===4?intermediate:output;
-      if(!incoming){
-        source.drawImage(video,region.x?W-w:0,region.y?H-h:0,w,h,0,0,w,h);
-        access.updated();
-      }
-      const restricted=access.input;
-      const pixels=restricted||input;
-      if(restricted&&(pixels.width!==w||pixels.height!==h)){access.stop('אזור הווידאו השתנה');return;}
-      let full=false;
-      if(w*h<=150000&&(restricted||(!failed&&video.currentSrc&&(video.crossOrigin||new URL(video.currentSrc).origin===location.origin)))){
-        try{
-          let up;
-          try{
-            const i=Number(qualityMode);
-            engines[i]??=liveSR(i?QualityWeights:LiveWeights);
-            up=engines[i](pixels);
-          }catch(err){
-            if(!qualityMode)throw err;
-            qualityMode=false;updateAccess('Quality אינו זמין');
-            engines[0]??=liveSR(LiveWeights);
-            up=engines[0](pixels);
-          }
-          // Keep page-visible canvases origin-tainted on cross-origin playback.
-          if(restricted)output.drawImage(input,0,0,1,1);
-          dst.drawImage(up,0,0);full=true;
-        }catch(err){
-          failed=true;engines.forEach(e=>e?.dispose());engines.length=0;
-          if(restricted){access.stop('המודל לא זמין · '+err.name);return;}
-        }
-      }
-      if(!full||level>1){
-        dst.globalAlpha=full?(level===2?.45:.75):1;
-        try{phases.render(pixels,dst,level-1,video.currentTime);}
-        finally{dst.globalAlpha=1;}
-      }
-      if(factor===4)phases.double(dst.canvas,output);
+      if(restored.width!==w*2||restored.height!==h*2){restored.width=w*2;restored.height=h*2;}
+      source.drawImage(video,region.x?W-w:0,region.y?H-h:0,w,h,0,0,w,h);
+      phases.render(input,output,level-1,video.currentTime);
       restored.hidden=!enlarged();
-      const model=full?('LiveActionSR '+(qualityMode?'Quality':'Balanced')+(level>1?' + Board':'')):'Board';
-      report(model+'  ·  '+w+'×'+h+' → '+restored.width+'×'+restored.height+(video.paused?'':rate));
+      report(w+'×'+h+' → '+restored.width+'×'+restored.height);
     }
     function place(el,r){
       Object.assign(el.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
     }
     function readiness(){
-      updateAccess();
       waiting.hidden=!enlarged()||video.readyState>=2;
       if(video.readyState>=2)layout();
     }
@@ -360,10 +230,6 @@
       fit={w:f.w,h:f.h,max:Math.min(pic.w/f.w,pic.h/f.h)*.95};
       const scale=scales[mode],w=f.w*scale,h=f.h*scale;
       place(mask,f);
-      if(!writing.hidden){
-        const bounds=G.picture(video.clientWidth,video.clientHeight,region.w*video.videoWidth,region.h*video.videoHeight);
-        place(writing,{x:bounds.x+.132*bounds.w,y:bounds.y+.111*bounds.h,w:.69*bounds.w,h:.744*bounds.h});
-      }
       place(mini,preview?{x:region.x?pic.x+pic.w-w:pic.x,y:region.y?pic.y+pic.h-h:pic.y,w,h}:f);
       const side=region.x?'left':'right';
       grip.style.cssText=side+':3px;'+(region.y?'top':'bottom')+':3px;cursor:'+(!!region.x!==!!region.y?'nesw':'nwse')+'-resize';
@@ -376,37 +242,15 @@
       player.style.setProperty('--lf-clip',f.clip.map(n=>n+'px').join(' '));
       paint();
     }
-    function paint(incoming=false){
+    function paint(){
       if(mode==='select'||video.readyState<2||!video.videoWidth||!enlarged()&&!preview)return;
       if(sharp){
-        try{
-          if(incoming||!access.input||video.paused)predict(incoming);
-          else{
-            const W=video.videoWidth,H=video.videoHeight,w=source.canvas.width,h=source.canvas.height;
-            source.drawImage(video,region.x?W-w:0,region.y?H-h:0,w,h,0,0,w,h);
-            access.updated();
-          }
-        }
+        try{predict();}
         catch(e){
-          sharp=false;access.stop();split=false;comparison();restored.hidden=true;
+          sharp=false;split=false;comparison();restored.hidden=true;
           pressed(toggle,false);pressed(quality,false);compare.disabled=true;
           report('שיפור לא זמין · '+e.message.slice(0,50));
         }
-      }
-      if(!writing.hidden&&!incoming){
-        const w=video.videoWidth,h=video.videoHeight;
-        if(writing.width!==w||writing.height!==h){writing.width=w;writing.height=h;}
-        ink.drawImage(video,0,0);
-        ink.clearRect(...G.mask(region,w,h));
-        const sw=Math.round(region.w*w),sh=Math.round(region.h*h);
-        if(alphaMask.canvas.width!==sw||alphaMask.canvas.height!==sh){
-          alphaMask.canvas.width=sw;alphaMask.canvas.height=sh;
-        }
-        alphaMask.drawImage(video,region.x?w-sw:0,region.y?h-sh:0,sw,sh,0,0,sw,sh);
-        ink.globalCompositeOperation='destination-in';
-        ink.filter='url("#lf-paper")';
-        ink.drawImage(alphaMask.canvas,.132*sw,.111*sh,.69*sw,.744*sh,0,0,w,h);
-        ink.filter='none';ink.globalCompositeOperation='source-over';
       }
       if(!preview||!ctx)return;
       if(!enlarged()){
@@ -418,28 +262,21 @@
         else ctx.drawImage(video,region.x?video.videoWidth-w:0,region.y?video.videoHeight-h:0,w,h,0,0,w,h);
         return;
       }
-      if(incoming)return;
       const W=Math.min(800,video.videoWidth),H=Math.round(W*video.videoHeight/video.videoWidth);
       if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
       ctx.drawImage(video,0,0,W,H);
       ctx.fillStyle='#000';ctx.fillRect(...G.mask(region,W,H));
     }
     function run(){
-      if(mode!=='select'&&(!writing.hidden||sharp&&enlarged()||preview&&(enlarged()||sharp||scales.original!==1))&&video.isConnected){
-        frame=video.requestVideoFrameCallback(now=>{frame=null;if(sharp&&!access.input)track(now);paint();run();});
+      if(mode!=='select'&&(sharp&&enlarged()||preview&&(enlarged()||sharp||scales.original!==1))&&video.isConnected){
+        frame=video.requestVideoFrameCallback(()=>{frame=null;paint();run();});
       }
     }
     function show(next){
       if(frame!==null){video.cancelVideoFrameCallback(frame);frame=null;}
-      count=start=0;rate='';refreshScale();
       const changed=mode!==next;
       drag=null;mode=next;
       const choosing=mode==='select',swapped=mode==='swapped',large=enlarged();
-      if(!sharp||choosing||!large&&!preview)access.stop();
-      updateAccess();
-      reference.hidden=!large;
-      if(!large||preview)writing.hidden=true;
-      pressed(reference,!writing.hidden);
       waiting.hidden=!large||video.readyState>=2;
       player.classList.toggle('lf-selecting',choosing);
       player.classList.toggle('lf-swapped',large);
@@ -453,7 +290,7 @@
       if(choosing||quality.hidden||changed)pop(false);
       mini.hidden=choosing;
       mask.hidden=true;
-      grip.hidden=!preview;pin.hidden=!writing.hidden;
+      grip.hidden=!preview;pin.hidden=false;
       compare.hidden=!large;
       slide.hidden=!preview;
       canvas.hidden=!swapped;
@@ -549,9 +386,7 @@
     video.addEventListener('canplay',readiness);
     video.addEventListener('resize',layout);
     video.addEventListener('loadedmetadata',layout);
-    const restart=()=>{count=start=0;rate='';};
-    video.addEventListener('playing',restart);
-    const seek=()=>{restart();phases?.reset();paint();};
+    const seek=()=>{phases?.reset();paint();};
     video.addEventListener('seeked',seek);
     document.addEventListener('pointerdown',outside,true);
     document.addEventListener('keydown',key,true);
@@ -559,17 +394,14 @@
     return ()=>{
       sharp=false;preview=false;show('original');
       observer.disconnect();
-      window.removeEventListener('pagehide',endAccess);
-      video.removeEventListener('emptied',endAccess);
       host.remove();
-      defs.remove();phases?.dispose();engines.forEach(e=>e?.dispose());
+      phases?.dispose();
       document.removeEventListener('pointerdown',outside,true);
       restored.remove();
       video.removeEventListener('loadeddata',readiness);
       video.removeEventListener('canplay',readiness);
       video.removeEventListener('resize',layout);
       video.removeEventListener('loadedmetadata',layout);
-      video.removeEventListener('playing',restart);
       video.removeEventListener('seeked',seek);
       document.removeEventListener('keydown',key,true);
     };

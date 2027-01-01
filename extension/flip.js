@@ -79,6 +79,30 @@
       sharp=!sharp;
       show('swapped');
     });
+    const intensity=add('input',tools);
+    intensity.type='range';
+    intensity.min='1';intensity.max='5';intensity.step='1';intensity.value='3';
+    intensity.dir='ltr';intensity.style.cssText='width:92px;accent-color:#93f4d6;cursor:pointer';
+    intensity.setAttribute('aria-label','עוצמת חידוד');
+    const intensityText=add('span',tools,'','3/5');
+    intensity.addEventListener('input',()=>updateFilter());
+    const compare=button(tools,'השוואה',()=>{
+      split=!split;
+      setComparison();
+    });
+    let split=false;
+    const divider=add('div',root);
+    divider.style.cssText='position:absolute;top:0;bottom:0;left:50%;border-left:2px solid #93f4d6;pointer-events:none;z-index:-1';
+    for(const [side,label] of [['right','מקור'],['left','מחודד']]){
+      const tag=add('span',divider,'',label);
+      tag.style.cssText='position:absolute;top:20%;'+side+':6px;white-space:nowrap;background:#101923e8;border-radius:6px;color:white;font:14px system-ui;padding:4px 10px';
+    }
+    function setComparison(){
+      divider.hidden=!split;
+      restored.style.clipPath=split?'inset(0 0 0 50%)':'none';
+      compare.textContent=split?'סיום השוואה':'השוואה';
+      compare.setAttribute('aria-pressed',String(split));
+    }
     const accept=button(tools,'אישור והחלפה',confirmSelection,'main');
     const cancel=button(tools,'ביטול',()=>show(previous));
     // Reference from the same document as the video, outside the shadow tree.
@@ -100,7 +124,37 @@
       svg('feFunc'+rgb,{type:'table',tableValues:FlipModel.transfer.join(' ')},activation);
     }
     svg('feComposite',{in:'SourceGraphic',in2:'residual',operator:'arithmetic',k1:'0',
-      k2:'1',k3:'1',k4:'-0.5'},kernel);
+      k2:'1',k3:'1',k4:'-0.5',result:'detail'},kernel);
+    // Work at the width of a source stroke, not a single upscaled display pixel.
+    const blur=svg('feGaussianBlur',{in:'detail',stdDeviation:'3',edgeMode:'duplicate',result:'soft'},kernel);
+    // A soft threshold avoids boosting small block boundaries in the compressed source.
+    // Encode 0.5 + (detail - soft)/2 without changing premultiplied alpha.
+    const invert=svg('feComponentTransfer',{in:'soft',result:'inverse'},kernel);
+    for(const rgb of ['R','G','B'])svg('feFunc'+rgb,{type:'linear',slope:'-1',intercept:'1'},invert);
+    svg('feComposite',{in:'detail',in2:'inverse',operator:'arithmetic',k1:'0',k2:'.5',
+      k3:'.5',k4:'0',result:'difference'},kernel);
+    const edgeGate=svg('feComponentTransfer',{in:'difference',result:'edges'},kernel);
+    const table=Array.from({length:257},(_,i)=>{
+      const x=(i-128)/128;
+      const strength=Math.min(1,Math.max(0,(Math.abs(x)-.009)/.024));
+      return (.5+.105*Math.tanh(x/.105)*strength).toFixed(5);
+    }).join(' ');
+    for(const rgb of ['R','G','B'])svg('feFunc'+rgb,{type:'table',tableValues:table},edgeGate);
+    const mix=svg('feComposite',{in:'detail',in2:'edges',operator:'arithmetic',
+      k1:'0',k2:'1',k3:'1.5',k4:'-0.75'},kernel);
+    function updateFilter(){
+      if(!region)return;
+      const level=Number(intensity.value), gain=[0,.55,1,1.55,2.15,2.85][level];
+      const mag=Math.min(video.clientWidth/(video.videoWidth*region.w),video.clientHeight/(video.videoHeight*region.h));
+      const radius=Math.min(8,Math.max(.85,mag*.94));
+      blur.setAttribute('stdDeviation',radius.toFixed(2));
+      mix.setAttribute('k3',String(gain));
+      mix.setAttribute('k4',String(-gain/2));
+      const contrast=(1+level*.075).toFixed(3);
+      restored.style.filter='url("#lf-sharpen-board") contrast('+contrast+')';
+      intensityText.textContent=level+'/5';
+      intensity.title='עוצמת חידוד '+level+' מתוך 5';
+    }
     const restored=document.createElement('canvas');
     restored.className='lf-restored';
     restored.hidden=true;
@@ -112,12 +166,14 @@
     let sharp=false, fallback=(!video.crossOrigin && /^https?:/.test(video.currentSrc) && new URL(video.currentSrc).origin!==location.origin)||!source||!output||!video.requestVideoFrameCallback, pixels=null;
     function setSharpness(){
       const enabled=mode==='swapped'&&sharp;
-      player.classList.toggle('lf-sharp',enabled&&fallback);
+      compare.hidden=intensity.hidden=intensityText.hidden=!enabled;
+      if(!enabled)split=false;
+      setComparison();
       sharpen.setAttribute('aria-pressed',String(sharp));
       sharpen.textContent=!sharp?'חדד תמונה':fallback?'כיבוי חידוד תצוגה':'כיבוי חידוד AI ×2';
       sharpen.title=!sharp?'חיזוי פרטים ניסיוני. בדקו סימנים מול המקור':fallback?
         'מודל מקומי לשיפור קצוות ברזולוציית המקור':'הערכה בלבד. לחצו להשוואה למקור';
-      if(!enabled||fallback){
+      if(!enabled){
         restored.hidden=true;
         pixels=null;
         restored.width=input.width=0;
@@ -128,8 +184,15 @@
       const sw=Math.max(1,Math.round(W*region.w)), sh=Math.max(1,Math.round(H*region.h));
       const x=region.x===0?0:W-sw,y=region.y===0?0:H-sh;
       // Bound CPU work on large selections. Never downsample an HD board to run SR.
-      if(sw*sh>150000){restored.hidden=true;player.classList.add('lf-sharp');
-        sharpen.textContent='כיבוי חידוד תצוגה';return;}
+      if(fallback||sw*sh>150000){
+        if(restored.width!==sw||restored.height!==sh){
+          restored.width=sw;restored.height=sh;
+        }
+        output.drawImage(video,x,y,sw,sh,0,0,sw,sh);
+        restored.hidden=false;
+        if(!fallback)sharpen.textContent='כיבוי חידוד תצוגה';
+        return;
+      }
       try {
         if(input.width!==sw||input.height!==sh||!pixels){
           input.width=sw;input.height=sh;restored.width=2*sw;restored.height=2*sh;
@@ -142,7 +205,7 @@
         restored.hidden=false;
       } catch {
         // Respect cross-origin restrictions. No alternate fetch or capture.
-        fallback=true;setSharpness();
+        fallback=true;setSharpness();predict();
       }
     }
     player.append(host);
@@ -171,12 +234,16 @@
         player.style.setProperty('--lf-transform','translate('+f.tx+'px,'+f.ty+'px) scale('+f.s+')');
         player.style.setProperty('--lf-clip',f.clip.map(n=>n+'px').join(' '));
         place(slide,f);
+        if(sharp)updateFilter();
         paint();
       }
     }
     function paint() {
       if(mode!=='swapped'||video.readyState<2||!video.videoWidth)return;
-      if(sharp&&!fallback)predict();
+      if(sharp){
+        try { predict(); }
+        catch { sharp=false;setSharpness();sharpen.title='החידוד אינו זמין בפריים זה'; }
+      }
       if(!preview||!ctx)return;
       const W=Math.min(800,video.videoWidth),H=Math.round(W*video.videoHeight/video.videoWidth);
       if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
@@ -193,7 +260,7 @@
       frame=null;
       if(mode!=='swapped'||!video.isConnected)return;
       paint();
-      if(preview||(sharp&&!fallback))frame=video.requestVideoFrameCallback(nextFrame);
+      if(frame===null&&(preview||sharp))frame=video.requestVideoFrameCallback(nextFrame);
     }
     function show(next) {
       if(frame!==null){video.cancelVideoFrameCallback(frame);frame=null;}
@@ -207,7 +274,7 @@
       surface.hidden=accept.hidden=cancel.hidden=info.hidden=!choosing;
       main.hidden=choosing;
       edit.hidden=choosing||!region;
-      sharpen.hidden=!swapped;
+      sharpen.hidden=!swapped||!output||!video.requestVideoFrameCallback;
       setSharpness();
       hide.hidden=!swapped||!ctx||!video.requestVideoFrameCallback;
       slide.hidden=!swapped||!preview;
@@ -220,7 +287,7 @@
       }
       if(slide.hidden){canvas.width=0;canvas.height=0;}
       layout();
-      if(swapped&&(preview||(sharp&&!fallback)))frame=video.requestVideoFrameCallback(nextFrame);
+      if(swapped&&(preview||sharp))frame=video.requestVideoFrameCallback(nextFrame);
     }
     function select(){
       previous=mode;
@@ -233,6 +300,7 @@
       if(!draft||drag||accept.disabled)return;
       region=draft;
       sharp=false;
+      split=false;
       preview=!!(ctx && video.requestVideoFrameCallback);
       show('swapped');
     }
@@ -281,6 +349,7 @@
       host.addEventListener(type,e=>e.stopPropagation());
     }
     function key(e) {
+      if(root.activeElement===intensity&&e.key.startsWith('Arrow')){e.stopPropagation();return;}
       if(e.repeat||e.target.isContentEditable||e.target.closest?.('input,textarea,select'))return;
       let action;
       if(e.altKey&&e.shiftKey&&e.code==='KeyL'&&!e.ctrlKey&&!e.metaKey)action=activate;

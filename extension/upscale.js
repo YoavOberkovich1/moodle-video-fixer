@@ -1,4 +1,4 @@
-// Display-only 2x super-resolution. No video pixels are read by the extension.
+// Display-only 2x and 4x super-resolution. No video pixels are read by the extension.
 // A zero-inserted input and one transposed convolution implement 4 subpixel filters.
 function phaseRenderer(player){
   const svg=(tag,parent,attrs)=>{
@@ -8,20 +8,21 @@ function phaseRenderer(player){
   };
   const defs=svg('svg',player,{width:0,height:0,'aria-hidden':'true'});
   defs.style.position='absolute';
-  const filters=PhaseWeights.map((weights,index)=>{
-    const id='lf-phase-'+index;
+  function phaseFilter(weights,id,size){
     const filter=svg('filter',defs,{id,x:'0%',y:'0%',width:'100%',height:'100%','color-interpolation-filters':'sRGB'});
-    const taps=new Array(100);
-    for(let y=0;y<5;y++)for(let x=0;x<5;x++){
+    const order=2*size,taps=new Array(order*order);
+    for(let y=0;y<size;y++)for(let x=0;x<size;x++){
       for(let j=0;j<2;j++)for(let i=0;i<2;i++){
-        taps[(2*y+1-j)*10+2*x+1-i]=weights[(j?4-y:y)*5+(i?4-x:x)];
+        taps[(2*y+1-j)*order+2*x+1-i]=weights[(j?size-1-y:y)*size+(i?size-1-x:x)];
       }
     }
     // SVG reverses the kernel before applying it.
-    svg('feConvolveMatrix',filter,{order:10,targetX:5,targetY:5,divisor:1,
+    svg('feConvolveMatrix',filter,{order,targetX:size,targetY:size,divisor:1,
       preserveAlpha:'true',kernelMatrix:taps.reverse().join(' ')});
     return 'url("#'+id+'")';
-  });
+  }
+  const filters=PhaseWeights.map((weights,i)=>phaseFilter(weights,'lf-phase-'+i,5));
+  const refine=phaseFilter(RefineWeights.flatMap(a=>RefineWeights.map(b=>a*b)),'lf-refine',3);
   // A luminance residual keeps dark marker strokes neutral on a tinted board.
   const details=InkResidual.map((table,index)=>{
     const id='lf-ink-'+index;
@@ -49,7 +50,6 @@ function phaseRenderer(player){
   const gate=svg('filter',defs,{id:'lf-stable',x:'0%',y:'0%',width:'100%',height:'100%','color-interpolation-filters':'sRGB'});
   svg('feColorMatrix',gate,{type:'matrix',values:'0 0 0 0 1  0 0 0 0 1  0 0 0 0 1  -12 -12 -12 0 1.43'});
   const ctx=()=>document.createElement('canvas').getContext('2d',{alpha:false});
-  const padded=ctx(), sparse=ctx(), filtered=ctx();
   const history=ctx(),delta=ctx(),detail=ctx();
   const stable=document.createElement('canvas').getContext('2d');
   let stamp=null;
@@ -77,36 +77,48 @@ function phaseRenderer(player){
   }
   const tile=document.createElement('canvas');tile.width=tile.height=2;
   const t=tile.getContext('2d');t.fillRect(0,0,2,2);t.clearRect(0,0,1,1);
-  const zeros=sparse.createPattern(tile,'repeat');
+  // Keep separate buffers for both stages to avoid reallocations during playback.
+  function stage(){
+    const padded=ctx(),sparse=ctx(),filtered=ctx();
+    const zeros=sparse.createPattern(tile,'repeat');
+    return (src,filter)=>{
+      const w=src.width,h=src.height;
+      if(padded.canvas.width!==w+6||padded.canvas.height!==h+6){
+        padded.canvas.width=w+6;padded.canvas.height=h+6;
+        sparse.canvas.width=2*w+12;sparse.canvas.height=2*h+12;
+        padded.imageSmoothingEnabled=sparse.imageSmoothingEnabled=false;
+        filtered.canvas.width=2*w+12;filtered.canvas.height=2*h+12;
+        sparse.fillStyle=zeros;
+      }
+      padded.drawImage(src,3,3);
+      padded.drawImage(src,0,0,1,h,0,3,3,h);
+      padded.drawImage(src,w-1,0,1,h,w+3,3,3,h);
+      padded.drawImage(padded.canvas,0,3,w+6,1,0,0,w+6,3);
+      padded.drawImage(padded.canvas,0,h+2,w+6,1,0,h+3,w+6,3);
+      sparse.drawImage(padded.canvas,0,0,2*w+12,2*h+12);
+      sparse.fillRect(0,0,2*w+12,2*h+12);
+      filtered.filter=filter;
+      filtered.drawImage(sparse.canvas,0,0);
+      filtered.filter='none';
+      return filtered.canvas;
+    };
+  }
+  const first=stage(),second=stage();
   function render(src,out,index,time){
     if(time!==undefined)src=temporal(src,time);
-    const w=src.width,h=src.height;
-    if(padded.canvas.width!==w+6||padded.canvas.height!==h+6){
-      padded.canvas.width=w+6;padded.canvas.height=h+6;
-      sparse.canvas.width=2*w+12;sparse.canvas.height=2*h+12;
-      padded.imageSmoothingEnabled=sparse.imageSmoothingEnabled=false;
-      filtered.canvas.width=2*w+12;filtered.canvas.height=2*h+12;
-      detail.canvas.width=2*w+12;detail.canvas.height=2*h+12;
-      sparse.fillStyle=zeros;
+    const frame=first(src,filters[index]);
+    if(detail.canvas.width!==frame.width||detail.canvas.height!==frame.height){
+      detail.canvas.width=frame.width;detail.canvas.height=frame.height;
     }
-    // The 10-tap kernel needs five pixels of padding on the doubled grid.
-    padded.drawImage(src,3,3);
-    padded.drawImage(src,0,0,1,h,0,3,3,h);
-    padded.drawImage(src,w-1,0,1,h,w+3,3,3,h);
-    padded.drawImage(padded.canvas,0,3,w+6,1,0,0,w+6,3);
-    padded.drawImage(padded.canvas,0,h+2,w+6,1,0,h+3,w+6,3);
-    sparse.drawImage(padded.canvas,0,0,2*w+12,2*h+12);
-    sparse.fillRect(0,0,2*w+12,2*h+12);
-    // Chrome clips the source to the destination before filtering. Crop afterwards.
-    filtered.filter=filters[index];
-    filtered.drawImage(sparse.canvas,0,0);
-    filtered.filter='none';
-    if(time===undefined){
-      out.drawImage(filtered.canvas,6,6,2*w,2*h,0,0,2*w,2*h);
-      return;
+    if(time!==undefined){
+      detail.filter=details[index];detail.drawImage(frame,0,0);detail.filter='none';
     }
-    detail.filter=details[index];detail.drawImage(filtered.canvas,0,0);detail.filter='none';
-    out.drawImage(detail.canvas,6,6,2*w,2*h,0,0,2*w,2*h);
+    const w=src.width*2,h=src.height*2;
+    out.drawImage(time===undefined?frame:detail.canvas,6,6,w,h,0,0,w,h);
+  }
+  function double(src,out){
+    const w=src.width*2,h=src.height*2;
+    out.drawImage(second(src,refine),6,6,w,h,0,0,w,h);
   }
   function check(){
     // Only generated bars. Detect ignored canvas filters and phase misalignment.
@@ -134,6 +146,9 @@ function phaseRenderer(player){
       if(Math.abs(dest.getImageData(12,8,1,1).data[0]-v)>2)throw Error('בדיקת תנועה נכשלה');
     }
     stamp=null;
+    double(sample.canvas,dest);
+    const probe=dest.getImageData(0,0,24,16).data;
+    return probe.every((v,i)=>i%4===3||Math.abs(v-170)<=2);
   }
-  return {render,check,reset:()=>{stamp=null;},dispose:()=>defs.remove()};
+  return {render,double,check,reset:()=>{stamp=null;},dispose:()=>defs.remove()};
 }

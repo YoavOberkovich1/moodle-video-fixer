@@ -32,7 +32,9 @@
 | 2 · מרצה ולוח | לכתב יד קטן לצד המרצה |
 | 3 · כתב דהוי | לקווים חלשים שעלולים להיעלם בהגדלה. ברמה זו עלולים להופיע רעש והילות |
 
-הפאנל מציג את גודל החיתוך ואת רזולוציית הפלט. למשל, 320×180 הופך ל־640×360. פיקסלים חזויים הם הערכה. בדקו סימנים מתמטיים מול המקור כשיש ספק.
+הרזולוציה נפרדת מעוצמת החידוד. בחיתוך של 320×180, ברירת המחדל ×4 מפיקה 1280×720. אם הניגון מקרטע עברו ל־×2 שמפיק 640×360. בעיבוד חיתוך גדול מ־150,000 פיקסלים או כשתוצאת הכיול של השלב הנוסף אינה תקינה, התוסף משתמש ב־×2. הפאנל מראה את גודל החיתוך, רזולוציית הפלט וקצב קריאות העיבוד בזמן הניגון.
+
+גם בפלט 720p, מידע שנמחק בהקלטה עלול להישאר בלתי קריא. פיקסלים חזויים הם הערכה. בדקו סימנים מתמטיים מול המקור כשיש ספק.
 
 ## פרטיות ותאימות
 
@@ -50,5 +52,6 @@
 Load the extension directory directly. Chrome schedules rendering with requestVideoFrameCallback. The original Video.js element retains audio, timing and controls.
 
 - **Board** runs in the browser's display pipeline, including on cross-origin recordings. Four mirrored 5×5 predictors reconstruct the four subpixels around each sample. The implementation uses one 10×10 convolution over a zero-inserted grid. The coefficients sum to one per phase. The next pass estimates a luminance correction learned from blurred strokes and limits it near dark shapes. A motion gate reduces noise in stable regions and drops history after a seek. It does not perform motion compensation. No global brightness or contrast adjustment is applied.
+- **4×** adds a second reconstruction pass with three learned taps per axis and mirrored subpixel positions. The runtime counter measures video frame callbacks during processing. It is not a GPU benchmark.
 - **LiveActionSR** uses the bundled Balanced network on eligible WebGL2 inputs up to 150,000 source pixels. At levels 2 and 3 the result is blended with Board. The interface indicates the active path. See [third-party notices](THIRD_PARTY.md).
-- Run `node training/distill.js` followed by `node training/ink.js` from the repository root to reproduce the Board weights. The first stage combines LiveActionSR predictions with clean synthetic targets. The second learns a residual lookup table using synthetic marker strokes. Reported PSNR values measure individual stages on generated validation data. They do not measure actual lecture accuracy. The older training/train.js and model.js files are historical experiments and are not loaded by the extension.
+- Run `node training/distill.js` followed by `node training/ink.js` and `node training/refine.js` from the repository root to reproduce the Board weights. The first stage combines LiveActionSR predictions with clean synthetic targets. The second learns a residual lookup table using synthetic marker strokes. Reported PSNR values measure individual stages on generated validation data. They do not measure actual lecture accuracy. The older training/train.js and model.js files are historical experiments and are not loaded by the extension.

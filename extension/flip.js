@@ -164,6 +164,20 @@
       b.title=['מרצה · עדין','מרצה ולוח · מאוזן','כתב דהוי · חזק'][n-1];
       return b;
     });
+    let resolution=4,canDouble=true;
+    const scaleRow=add('div',panel,'row');add('span',scaleRow,'','רזולוציה');
+    const scaleGroup=add('div',scaleRow,'levels');
+    const choices=[2,4].map(factor=>{
+      const b=button(scaleGroup,'הגדלה פי '+factor,()=>{
+        resolution=factor;sharp=true;show(mode);
+      });
+      b.textContent='×'+factor;return b;
+    });
+    function refreshScale(){
+      choices.forEach((b,i)=>pressed(b,resolution===2*(i+1)));
+      choices[1].disabled=!canDouble;
+      choices[1].title=canDouble?'הכפלת רזולוציה נוספת':'בחרו אזור קטן יותר או בדקו תמיכת דפדפן';
+    }
     const focus=add('div',panel,'status');
     const status=add('div',panel,'status');
     const compare=button(panel,'השוואה למקור',()=>{split=!split;comparison();},'compare',true,'compare');
@@ -187,35 +201,58 @@
     restored.className='lf-restored';restored.hidden=true;video.after(restored);
     const output=restored.getContext('2d',{alpha:false});
     const source=document.createElement('canvas').getContext('2d',{alpha:false});
-    let phases=null,engine=null,failed=false;
+    const intermediate=document.createElement('canvas').getContext('2d',{alpha:false});
+    let phases=null,engine=null,failed=false,calibrated=true;
+    let count=0,start=0,rate='';
+    function track(now){
+      if(!start)start=now;
+      count++;
+      if(now-start>=1200){
+        rate=' · '+Math.round(1000*(count-1)/(now-start))+' fps';
+        start=now;count=1;
+      }
+    }
     function report(message){if(status.textContent!==message)status.textContent=message;}
     function predict(){
       const W=video.videoWidth,H=video.videoHeight;
       const w=Math.max(1,Math.round(W*region.w)),h=Math.max(1,Math.round(H*region.h));
       const input=source.canvas;
       if(input.width!==w||input.height!==h){
-        input.width=w;input.height=h;restored.width=w*2;restored.height=h*2;
+        input.width=w;input.height=h;
+        intermediate.canvas.width=w*2;intermediate.canvas.height=h*2;
       }
+      if(!phases){
+        const candidate=phaseRenderer(player);
+        try{calibrated=candidate.check();phases=candidate;}
+        catch(err){candidate.dispose();throw err;}
+      }
+      const eligible=calibrated&&w*h<=150000;
+      if(canDouble!==eligible){
+        canDouble=eligible;if(!canDouble)resolution=2;
+        refreshScale();
+      }
+      const factor=resolution;
+      if(restored.width!==w*factor||restored.height!==h*factor){
+        restored.width=w*factor;restored.height=h*factor;
+      }
+      const dst=factor===4?intermediate:output;
       source.drawImage(video,region.x?W-w:0,region.y?H-h:0,w,h,0,0,w,h);
       let full=false;
       if(!failed&&w*h<=150000&&video.currentSrc&&(video.crossOrigin||new URL(video.currentSrc).origin===location.origin)){
         try{
           engine??=liveSR();
-          output.drawImage(engine(input),0,0);full=true;
+          dst.drawImage(engine(input),0,0);full=true;
         }catch{failed=true;}
       }
       if(!full||level>1){
-        if(!phases){
-          const candidate=phaseRenderer(player);
-          try{candidate.check();phases=candidate;}
-          catch(err){candidate.dispose();throw err;}
-        }
-        output.globalAlpha=full?(level===2?.45:.75):1;
-        phases.render(input,output,level-1,video.currentTime);
-        output.globalAlpha=1;
+        dst.globalAlpha=full?(level===2?.45:.75):1;
+        try{phases.render(input,dst,level-1,video.currentTime);}
+        finally{dst.globalAlpha=1;}
       }
+      if(factor===4)phases.double(dst.canvas,output);
       restored.hidden=!enlarged();
-      report((full?(level===1?'LiveActionSR':'LiveActionSR + Board'):'Board')+'  ·  '+w+'×'+h+' → '+2*w+'×'+2*h);
+      const model=full?(level===1?'LiveActionSR':'LiveActionSR + Board'):'Board';
+      report(model+'  ·  '+w+'×'+h+' → '+restored.width+'×'+restored.height+rate);
     }
     function place(el,r){
       Object.assign(el.style,{left:r.x+'px',top:r.y+'px',width:r.w+'px',height:r.h+'px'});
@@ -268,7 +305,7 @@
       if(!enlarged()){
         if(canvas.hidden)return;
         const w=Math.round(region.w*video.videoWidth),h=Math.round(region.h*video.videoHeight);
-        const W=sharp?2*w:w,H=sharp?2*h:h;
+        const W=sharp?restored.width:w,H=sharp?restored.height:h;
         if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H;}
         if(sharp)ctx.drawImage(restored,0,0);
         else ctx.drawImage(video,region.x?video.videoWidth-w:0,region.y?video.videoHeight-h:0,w,h,0,0,w,h);
@@ -281,11 +318,12 @@
     }
     function run(){
       if(mode!=='select'&&(sharp&&enlarged()||preview&&(enlarged()||sharp||scales.original!==1))&&video.isConnected){
-        frame=video.requestVideoFrameCallback(()=>{frame=null;paint();run();});
+        frame=video.requestVideoFrameCallback(now=>{frame=null;if(sharp)track(now);paint();run();});
       }
     }
     function show(next){
       if(frame!==null){video.cancelVideoFrameCallback(frame);frame=null;}
+      count=start=0;rate='';refreshScale();
       const changed=mode!==next;
       drag=null;mode=next;
       const choosing=mode==='select',swapped=mode==='swapped',large=enlarged();
@@ -398,7 +436,9 @@
     video.addEventListener('canplay',readiness);
     video.addEventListener('resize',layout);
     video.addEventListener('loadedmetadata',layout);
-    const seek=()=>{phases?.reset();paint();};
+    const restart=()=>{count=start=0;rate='';};
+    video.addEventListener('playing',restart);
+    const seek=()=>{restart();phases?.reset();paint();};
     video.addEventListener('seeked',seek);
     document.addEventListener('pointerdown',outside,true);
     document.addEventListener('keydown',key,true);
@@ -414,6 +454,7 @@
       video.removeEventListener('canplay',readiness);
       video.removeEventListener('resize',layout);
       video.removeEventListener('loadedmetadata',layout);
+      video.removeEventListener('playing',restart);
       video.removeEventListener('seeked',seek);
       document.removeEventListener('keydown',key,true);
     };

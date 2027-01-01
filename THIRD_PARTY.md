@@ -1,6 +1,6 @@
-# LiveActionSR-2x Balanced
+# LiveActionSR-2x Quality and Balanced
 
-The [original model](https://huggingface.co/PianoNic/LiveActionSR-2x) is by PianoNic. The file extension/live-weights.js contains its Balanced weights flattened for the local renderer and used as a teacher for training/distill.js. The upstream [training data notice](https://huggingface.co/PianoNic/LiveActionSR-2x/blob/main/NOTICE.md) describes the sources. No training footage is bundled.
+The [original model](https://huggingface.co/PianoNic/LiveActionSR-2x) is by PianoNic. The file extension/quality-weights.js contains the Quality weights converted with `node training/import-quality.js /path/to/quality.json`. The file extension/live-weights.js contains its Balanced weights flattened for the local renderer and used as a teacher for training/distill.js. The upstream [training data notice](https://huggingface.co/PianoNic/LiveActionSR-2x/blob/main/NOTICE.md) describes the sources. No training footage is bundled.
 
 ## MIT License
 

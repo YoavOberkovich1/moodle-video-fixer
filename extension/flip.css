@@ -34,3 +34,4 @@
   background:black; pointer-events:none;
 }
 #my-player > .lf-restored[hidden] { display:none !important; }
+#my-player > .lf-host { container-type: inline-size; }

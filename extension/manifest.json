@@ -2,10 +2,10 @@
   "manifest_version": 3,
   "name": "Lecture Flip • BGU",
   "description": "סמנו את חלון המצלמה מפינת הסרטון והחליפו בינו לבין המצגת בנגן הקורס של בן־גוריון.",
-  "version": "0.5.0",
+  "version": "0.6.4",
   "content_scripts": [{
     "matches": ["https://moodle.bgu.ac.il/moodle/blocks/video/viewvideo.php*"],
-    "js": ["geometry.js","model.js","live-weights.js","live.js","flip.js"],
+    "js": ["geometry.js","phase.js","ink.js","upscale.js","live-weights.js","live.js","flip.js"],
     "css": ["flip.css"],
     "run_at": "document_idle"
   }]

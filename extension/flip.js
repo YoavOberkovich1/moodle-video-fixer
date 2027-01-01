@@ -93,7 +93,14 @@
     const kernel=svg('filter',{id:'lf-sharpen-board',x:'0%',y:'0%',width:'100%',height:'100%',
       'color-interpolation-filters':'sRGB'},filters);
     svg('feConvolveMatrix',{order:'3',kernelMatrix:FlipModel.kernel.join(' '),
-      divisor:'1',preserveAlpha:'true',edgeMode:'duplicate'},kernel);
+      in:'SourceGraphic',bias:'.5',divisor:'1',preserveAlpha:'true',edgeMode:'duplicate',result:'features'},kernel);
+    // Chrome executes the trained convolution and activation during compositing.
+    const activation=svg('feComponentTransfer',{in:'features',result:'residual'},kernel);
+    for(const rgb of ['R','G','B']){
+      svg('feFunc'+rgb,{type:'table',tableValues:FlipModel.transfer.join(' ')},activation);
+    }
+    svg('feComposite',{in:'SourceGraphic',in2:'residual',operator:'arithmetic',k1:'0',
+      k2:'1',k3:'1',k4:'-0.5'},kernel);
     const restored=document.createElement('canvas');
     restored.className='lf-restored';
     restored.hidden=true;
@@ -102,14 +109,14 @@
     const input=document.createElement('canvas');
     const source=input.getContext('2d',{willReadFrequently:true,alpha:false});
     const params=new Float32Array(FlipModel.weights);
-    let sharp=false, fallback=!source||!output||!video.requestVideoFrameCallback, pixels=null;
+    let sharp=false, fallback=(!video.crossOrigin && /^https?:/.test(video.currentSrc) && new URL(video.currentSrc).origin!==location.origin)||!source||!output||!video.requestVideoFrameCallback, pixels=null;
     function setSharpness(){
       const enabled=mode==='swapped'&&sharp;
       player.classList.toggle('lf-sharp',enabled&&fallback);
       sharpen.setAttribute('aria-pressed',String(sharp));
-      sharpen.textContent=!sharp?'חדד תמונה':fallback?'כיבוי חידוד בסיסי':'כיבוי חידוד AI ×2';
+      sharpen.textContent=!sharp?'חדד תמונה':fallback?'כיבוי חידוד תצוגה':'כיבוי חידוד AI ×2';
       sharpen.title=!sharp?'חיזוי פרטים ניסיוני. בדקו סימנים מול המקור':fallback?
-        'העיבוד המלא אינו זמין. מופעל מסנן מקומי':'הערכה בלבד. לחצו להשוואה למקור';
+        'מודל מקומי לשיפור קצוות ברזולוציית המקור':'הערכה בלבד. לחצו להשוואה למקור';
       if(!enabled||fallback){
         restored.hidden=true;
         pixels=null;
@@ -122,7 +129,7 @@
       const x=region.x===0?0:W-sw,y=region.y===0?0:H-sh;
       // Bound CPU work on large selections. Never downsample an HD board to run SR.
       if(sw*sh>150000){restored.hidden=true;player.classList.add('lf-sharp');
-        sharpen.textContent='כיבוי חידוד בסיסי';return;}
+        sharpen.textContent='כיבוי חידוד תצוגה';return;}
       try {
         if(input.width!==sw||input.height!==sh||!pixels){
           input.width=sw;input.height=sh;restored.width=2*sw;restored.height=2*sh;

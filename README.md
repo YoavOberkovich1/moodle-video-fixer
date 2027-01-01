@@ -37,7 +37,7 @@
 **חדד תמונה** מפעיל מודל קטן שרץ מקומית. לאחר ההפעלה, הכפתור מציין את המצב הפעיל.
 
 - **כיבוי חידוד AI ×2** מציין שרשת קונבולוציה מעריכה ארבעה ערכי בהירות לכל פיקסל. למשל, אזור של 320×180 הופך ל־640×360. המודל אומן על קווים סינתטיים. פרטים חזויים עלולים להיות שגויים, במיוחד סימנים מתמטיים. השוו למקור בלחיצה נוספת.
-- **כיבוי חידוד בסיסי** מציין שימוש במסנן קונבולוציה מקומי ללא הגדלה עצבית. מצב זה נבחר אם אין גישה לפיקסלים, אין תמיכה בדפדפן או הבחירה גדולה מ־150,000 פיקסלים במקור.
+- **כיבוי חידוד תצוגה** מציין מודל מקומי שלמד להעריך את התיקון לבהירות מתוך הסביבה של כל פיקסל. הוא רץ ישירות בשכבת התצוגה של הדפדפן בלי קריאת פיקסלים לקוד ובלי הכפלת הרזולוציה. מצב זה נבחר אם אין גישה לפיקסלים, אין תמיכה בדפדפן או הבחירה גדולה מ־150,000 פיקסלים במקור.
 
 שני המצבים משאירים את האזור החסר במצגת שחור. החידוד כבוי בהתחלה ובכל אישור של מלבן חדש.
 
@@ -64,4 +64,4 @@ Smoke test with an authorized recording. Try a drag away from the corners, cance
 
 ### Model
 
-Run `node training/train.js` to regenerate the bundled weights from seeded synthetic stroke and edge samples. The trainer pairs four high-resolution intensities with a blurred, noisy 3×3 neighborhood. Eight center-relative inputs feed eight ReLU channels followed by four residual outputs, with 104 learned scalars in total. A 2× pixel shuffle places these predictions around the original pixel. Inference limits the correction using local contrast and applies the same change to each color channel. A separate least-squares fit supplies the fallback kernel. No lecture data or model downloads are required.
+Run `node training/train.js` to regenerate the bundled weights from seeded synthetic stroke and edge samples. The trainer pairs four high-resolution intensities with a blurred, noisy 3×3 neighborhood. Eight center-relative inputs feed eight ReLU channels followed by four residual outputs, with 104 learned scalars in total. A 2× pixel shuffle places these predictions around the original pixel. Inference limits the correction using local contrast and applies the same change to each color channel. For cross-origin playback, a separately trained display model estimates a same-resolution residual. It uses a symmetric 3×3 zero-sum convolution, a learned 257-point response curve, and a residual addition per RGB channel. Chrome runs the model as an SVG filter without exposing frames to JavaScript. The trainer fits the response curve on 50,000 synthetic neighborhoods and selects the kernel on 10,000 validation samples. No lecture data or model downloads are required.

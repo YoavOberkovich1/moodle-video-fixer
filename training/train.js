@@ -1,4 +1,4 @@
-// Fit a subpixel CNN and a linear deblurring fallback using only synthetic strokes.
+// Fit a subpixel CNN and a nonlinear display model using only synthetic strokes.
 // Run with "node training/train.js" from the repository root.
 const fs=require('node:fs');
 let seed=43129;
@@ -30,7 +30,6 @@ function sample(){
 // 8 shared ReLU channels, each followed by 4 learned subpixel weights.
 const vec=n=>Array(n).fill(0);
 const weights=Array.from({length:104},()=>.45*(rnd()-.5)),m=vec(104),v=vec(104);
-let aa=.1,ab=0,bb=.1,at=0,bt=0;
 function run({x,y},grad){
   const h=vec(8),err=y.map(t=>-t);
   for(let j=0;j<8;j++){
@@ -48,8 +47,6 @@ function run({x,y},grad){
       for(let k=0;k<8;k++)grad[p+k]+=d*x[k];
       grad[p+8]+=d;
     }
-    const a=x[0]+x[2]+x[5]+x[7],b=x[1]+x[3]+x[4]+x[6],t=y.reduce((u,w)=>u+w)/4;
-    aa+=a*a;ab+=a*b;bb+=b*b;at+=a*t;bt+=b*t;
   }
   return err.reduce((u,w)=>u+w*w,0)/4;
 }
@@ -61,14 +58,13 @@ for(let step=1;step<=3200;step++){
     weights[k]-=(step>2600?.0005:.003)*m[k]/(Math.sqrt(v[k])+1e-7);
   }
 }
-const d=aa*bb-ab*ab,corner=(at*bb-bt*ab)/d,side=(bt*aa-at*ab)/d;
-const center=1-4*(corner+side);
 let loss=0,base=0;
 for(let i=0;i<10000;i++){
   const q=sample();loss+=run(q);base+=q.y.reduce((u,t)=>u+t*t,0)/4;
 }
-console.log({mse:loss/10000,nearest:base/10000,corner,side,center});
+const display=require('./display')(sample);
+console.log({mse:loss/10000,nearest:base/10000,displayMSE:display.validation});
 if(!(loss<base))throw Error('Validation failed');
-const model={weights,kernel:[corner,side,corner,side,center,side,corner,side,corner]};
+const model={weights,kernel:display.kernel,transfer:display.transfer};
 const json=JSON.stringify(model,(_,x)=>typeof x==='number'?+x.toFixed(8):x);
 fs.writeFileSync('extension/model.js','// Generated with node training/train.js\nconst FlipModel='+json+';\nif(typeof module!=="undefined") module.exports=FlipModel;\n');

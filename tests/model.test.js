@@ -2,10 +2,14 @@ const assert=require('node:assert/strict');
 const test=require('node:test');
 const model=require('../extension/model');
 const restore=require('../extension/restore');
-test('finite learned weights, unity-gain fallback',()=>{
+test('finite learned weights, zero-sum display features',()=>{
   assert.equal(model.weights.length,104);
+  assert.equal(model.transfer.length,257);
+  assert.equal(model.transfer[128],.5);
+  assert(model.transfer.every(v=>v>=0&&v<=1));
+  assert(model.transfer.some(v=>v>.51));
   assert(model.weights.every(Number.isFinite));
-  assert(Math.abs(model.kernel.reduce((a,b)=>a+b,0)-1)<1e-6);
+  assert(Math.abs(model.kernel.reduce((a,b)=>a+b,0))<1e-6);
 });
 test('constant fields stay constant even at borders',()=>{
   const out=new Uint8ClampedArray(16*6);
